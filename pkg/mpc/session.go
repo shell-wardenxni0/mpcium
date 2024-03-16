@@ -27,10 +27,12 @@ type Session struct {
 	participantPeerIDs []string
 	selfPartyID        *tss.PartyID
 	// IDs of all parties in the session including self
-	partyIDs     []*tss.PartyID
-	outCh        chan tss.Message
-	ErrCh        chan error
-	party        tss.Party
+	partyIDs []*tss.PartyID
+	outCh    chan tss.Message
+	ErrCh    chan error
+	party    tss.Party
+
+	// preParams is nil for EDDSA session
 	preParams    *keygen.LocalPreParams
 	kvstore      kvstore.KVStore
 	keyinfoStore keyinfo.Store
@@ -39,6 +41,7 @@ type Session struct {
 	successQueue messaging.MessageQueue
 
 	topicComposer *TopicComposer
+	getRoundFunc  GetRoundFunc
 	mu            sync.Mutex
 }
 
@@ -98,7 +101,7 @@ func (s *Session) receiveTssMessage(rawMsg []byte) {
 		toIDs[i] = id.String()
 	}
 
-	round, err := GetMsgRound(msg.MsgBytes, s.selfPartyID, msg.IsBroadcast)
+	round, err := s.getRoundFunc(msg.MsgBytes, s.selfPartyID, msg.IsBroadcast)
 	if err != nil {
 		s.ErrCh <- errors.Wrap(err, "Broken TSS Share")
 		return
@@ -120,7 +123,7 @@ func (s *Session) receiveTssMessage(rawMsg []byte) {
 	}
 }
 
-func (s *Session) ListenToIncomingMessage() {
+func (s *Session) ListenToIncomingMessageAsync() {
 	go func() {
 		sub, err := s.pubSub.Subscribe(s.topicComposer.ComposeBroadcastTopic(), func(msg []byte) {
 			s.receiveTssMessage(msg)

@@ -35,7 +35,7 @@ type SigningConsumer interface {
 type signingConsumer struct {
 	natsConn     *nats.Conn
 	pubsub       messaging.PubSub
-	jsPubsub     messaging.StreamPubsub
+	jsBroker     messaging.MessageBroker
 	peerRegistry mpc.PeerRegistry
 	mpcThreshold int
 
@@ -44,12 +44,12 @@ type signingConsumer struct {
 }
 
 // NewSigningConsumer returns a new instance of SigningConsumer.
-func NewSigningConsumer(natsConn *nats.Conn, jsPubsub messaging.StreamPubsub, pubsub messaging.PubSub, peerRegistry mpc.PeerRegistry) SigningConsumer {
+func NewSigningConsumer(natsConn *nats.Conn, jsBroker messaging.MessageBroker, pubsub messaging.PubSub, peerRegistry mpc.PeerRegistry) SigningConsumer {
 	mpcThreshold := viper.GetInt("mpc_threshold")
 	return &signingConsumer{
 		natsConn:     natsConn,
 		pubsub:       pubsub,
-		jsPubsub:     jsPubsub,
+		jsBroker:     jsBroker,
 		peerRegistry: peerRegistry,
 		mpcThreshold: mpcThreshold,
 	}
@@ -92,7 +92,8 @@ func (sc *signingConsumer) Run(ctx context.Context) error {
 		return fmt.Errorf("failed to wait for sufficient peers: %w", err)
 	}
 
-	sub, err := sc.jsPubsub.Subscribe(
+	sub, err := sc.jsBroker.CreateSubscription(
+		ctx,
 		event.SigningConsumerStream,
 		event.SigningRequestEventTopic,
 		sc.handleSigningEvent,
@@ -105,6 +106,7 @@ func (sc *signingConsumer) Run(ctx context.Context) error {
 
 	// Block until context cancellation.
 	<-ctx.Done()
+	logger.Info("SigningConsumer: Context cancelled, shutting down")
 
 	// When context is canceled, close subscription.
 	return sc.Close()
@@ -156,7 +158,7 @@ func (sc *signingConsumer) handleSigningEvent(msg jetstream.Msg) {
 	}()
 
 	// Publish the signing event with the reply inbox.
-	if err := sc.pubsub.PublishWithReply(event.MPCSigningEventTopic, replyInbox, msg.Data()); err != nil {
+	if err := sc.pubsub.PublishWithReply(MPCSignEvent, replyInbox, msg.Data()); err != nil {
 		logger.Error("SigningConsumer: Failed to publish signing event with reply", err)
 		_ = msg.Nak()
 		return
